@@ -1,6 +1,7 @@
 import { deleteGame, getAllGames } from "./liveGames.js";
 import pool from "../db/pool.js";
 import { getGameState } from "./gameState.js";
+import { deleteSpotifyPlaylist } from "./spotifyService.js";
 
 async function handlePlayerLeave(io, hostTokens, playerId, gameId)
 {
@@ -34,6 +35,18 @@ async function handlePlayerLeave(io, hostTokens, playerId, gameId)
         if (gameMemory.cleanupTimeout) {
             clearTimeout(gameMemory.cleanupTimeout);
             gameMemory.cleanupTimeout = null;
+        }
+        if (!gameMemory.savePlaylist) {
+            try {
+                const playlistQuery = await pool.query(`SELECT playlist_id FROM games WHERE game_id = $1`, [gameId]);
+                const playlistId = playlistQuery.rows[0]?.playlist_id;
+                const token = hostTokens[gameId]?.access_token;
+                if (token && playlistId) {
+                    await deleteSpotifyPlaylist(token, playlistId);
+                }
+            } catch (err) {
+                console.error("Failed to delete Spotify playlist when destroying game:", err);
+            }
         }
         await pool.query(`DELETE FROM games WHERE game_id = $1`, [gameId]);
         delete hostTokens[gameId];

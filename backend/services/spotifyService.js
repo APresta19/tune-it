@@ -113,6 +113,30 @@ export async function clearSpotifyPlaylist(token, playlist_id) {
   return { removed: tracks.length };
 }
 
+export async function deleteSpotifyPlaylist(token, playlist_id) {
+  if (!token || !playlist_id) {
+    console.warn("Skipping Spotify playlist deletion: missing token or playlist_id.");
+    return false;
+  }
+
+  const uri = encodeURIComponent(`spotify:playlist:${playlist_id}`);
+  const response = await fetch(`https://api.spotify.com/v1/me/library?uris=${uri}`, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!response.ok) {
+    const text = await response.text();
+    console.error(`Failed to delete Spotify playlist ${playlist_id}: HTTP ${response.status}`, text);
+    return false;
+  }
+
+  console.log("Deleted Spotify playlist from library:", playlist_id);
+  return true;
+}
+
 export async function getAudioAnalysis(track_id)
 {
   try {

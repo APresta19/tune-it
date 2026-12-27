@@ -14,7 +14,7 @@ import { PHASES, getOrCreateGame, getGame, deleteGame, getAllGames } from "./ser
 import { handlePlayerLeave } from "./services/handlePlayerLeave.js";
 import { resumeToPipeableStream } from "react-dom/server";
 import shuffleArray from "./services/shuffleArray.js";
-import { clearSpotifyPlaylist } from "./services/spotifyService.js";
+import { clearSpotifyPlaylist, deleteSpotifyPlaylist } from "./services/spotifyService.js";
 
 // Load env
 dotenv.config();
@@ -416,25 +416,6 @@ io.on("connection", (socket) => {
       if (!playerEntry || playerEntry.socketId !== disconnectedSocketId) return;
 
       delete currentGame.disconnectTimeouts[playerId];
-
-      // Only delete the Spotify playlist if the last player truly leaves and savePlaylist is false
-      const isLastPlayer = Object.keys(currentGame.players).length <= 1;
-      if (isLastPlayer && !currentGame.savePlaylist) {
-        try {
-          const playlistQuery = await pool.query(`SELECT playlist_id FROM games WHERE game_id = $1`, [gameId]);
-          const playlistId = playlistQuery.rows[0]?.playlist_id;
-          const token = hostTokens[gameId]?.access_token;
-          if (token && playlistId) {
-            await fetch(`https://api.spotify.com/v1/playlists/${playlistId}/followers`, {
-              method: "DELETE",
-              headers: { Authorization: `Bearer ${token}` }
-            });
-          }
-        } catch (err) {
-          console.error("Failed to delete Spotify playlist after disconnect:", err);
-        }
-      }
-
       await handlePlayerLeave(io, hostTokens, playerId, gameId);
     }, DISCONNECT_GRACE_MS);
   });
@@ -471,9 +452,22 @@ async function nextSong(gameId)
       clearTimeout(gameMemory.cleanupTimeout);
     }
 
-    gameMemory.cleanupTimeout = setTimeout(() => {
+    gameMemory.cleanupTimeout = setTimeout(async () => {
       const currentGame = getGame(gameId);
       if (!currentGame || currentGame.phase !== PHASES.FINISHED) return;
+
+      if (!currentGame.savePlaylist) {
+        try {
+          const playlistQuery = await pool.query(`SELECT playlist_id FROM games WHERE game_id = $1`, [gameId]);
+          const playlistId = playlistQuery.rows[0]?.playlist_id;
+          const token = hostTokens[gameId]?.access_token;
+          if (token && playlistId) {
+            await deleteSpotifyPlaylist(token, playlistId);
+          }
+        } catch (err) {
+          console.error("Failed to delete Spotify playlist during post-game cleanup:", err);
+        }
+      }
 
       delete hostTokens[gameId];
       deleteGame(gameId);
