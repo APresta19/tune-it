@@ -10,6 +10,8 @@
     "start": "node backend/server.js"
   },
   "dependencies": {
+    "@neon/config": "^1.20.0",
+    "@neon/env": "^2.2.1",
     "@socket.io/admin-ui": "^0.5.1",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
