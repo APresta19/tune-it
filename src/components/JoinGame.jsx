@@ -36,22 +36,33 @@ function JoinGame()
             });
             
             if(!response.ok) {
-                throw new Error("Failed to join game");
+                const msg = await response.text();
+                throw new Error(msg || "Failed to join game");
             }
             const data = await response.json();
             console.log("Joined game:", data);
 
             // Add to local storage
             localStorage.setItem("playerId", data.playerId);
-            localStorage.setItem("playerName", playerName);
+            localStorage.setItem("playerName", data.playerName || playerName.trim());
             localStorage.setItem("gameId", data.gameId);
-            localStorage.setItem("isHost", "false");
+            localStorage.setItem("isHost", data.isHost ? "true" : "false");
 
-            navigate(`/lobby/${data.gameId}`);
+            if (data.phase === "selecting") {
+                navigate(`/add-songs/${data.gameId}`);
+            } else if (data.phase === "playing") {
+                navigate(`/playback/${data.gameId}`);
+            } else {
+                navigate(`/lobby/${data.gameId}`);
+            }
 
         } catch (err) {
             console.error(err);
-            setError("Failed to join game. Please check the game code or try another name.");
+            setError(
+                err.message === "Game already started"
+                    ? "Game already started. To rejoin, enter the exact name you used before."
+                    : "Failed to join game. Please check the game code or try another name."
+            );
         } finally {
             setLoading(false);
         }

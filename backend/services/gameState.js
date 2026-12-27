@@ -28,7 +28,11 @@ export async function getGameState(gameId)
         players: playersListQuery.rows,
         songs: songsListQuery.rows,
         phase: gameMemory.phase,
+        songAmountToAdd: gameMemory.songAmountToAdd,
         currentSongIndex: gameMemory.currentSongIndex,
         currentSong: gameMemory.currentSong,
+        playedSongs: gameMemory.playedSongs || [],
+        totalSongs: gameMemory.queue?.length || 0,
+        scores: gameMemory.scores || {},
     }
 }

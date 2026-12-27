@@ -1,7 +1,8 @@
 import express from "express";
 import { createSpotifyPlaylist, addSpotifySongToPlaylist } from "../services/spotifyService.js";
 import pool from "../db/pool.js";
-import { getOrCreateGame } from "../services/liveGames.js";
+import { getOrCreateGame, getGame, PHASES } from "../services/liveGames.js";
+import { getGameState } from "../services/gameState.js";
 
 const router = express.Router();
 /*
@@ -218,7 +219,9 @@ router.post("/:gameId/add-songs", async (req, res) => {
 
         // Fire event to room
         const room = `game:${gameId}`;
-        req.io.to(room).emit("songAdded", { playerId, trackUris })
+        req.io.to(room).emit("songAdded", { playerId, trackUris });
+        const updatedGameState = await getGameState(gameId);
+        req.io.to(room).emit("gameState", updatedGameState);
 
         res.status(201).send("Song added");
 
@@ -298,7 +301,7 @@ router.get("/:gameId/state", async (req, res) => {
             `, [gameId])
         
         const songsListQuery = await pool.query(`
-            SELECT song_id, player_id, track_uri, track_name, track_artist, duration_ms
+            SELECT song_id, player_id, track_uri, track_name, track_artist, duration_ms, image_url
             FROM songs
             WHERE game_id = $1
             `, [gameId]);
@@ -318,7 +321,9 @@ router.get("/:gameId/state", async (req, res) => {
             currentSong: gameMemory.queue ? gameMemory.queue[gameMemory.currentSongIndex] : null,
             songAmountToAdd: gameMemory.songAmountToAdd,
             currentRound: gameMemory.currentRound,
-            totalRounds: gameMemory.totalRounds
+            totalRounds: gameMemory.totalRounds,
+            playedSongs: gameMemory.playedSongs || [],
+            totalSongs: gameMemory.queue?.length || 0
             //leaderboard, votes
         })
     } catch (err)
@@ -331,29 +336,70 @@ router.get("/:gameId/state", async (req, res) => {
 
 router.post("/join-by-code", async (req, res) => {
     const { roomCode, playerName } = req.body;
+    const trimmedName = playerName?.trim();
+    const normalizedCode = roomCode?.trim().toUpperCase();
 
-    if (!roomCode || !playerName) { return res.status(400).send("Missing roomCode or playerName"); }
+    if (!normalizedCode || !trimmedName) { return res.status(400).send("Missing roomCode or playerName"); }
 
     try {
         // Get gameId from DB
         const gameFromRoomQuery = await pool.query(`
-            SELECT game_id FROM games WHERE room_code = $1
-            `, [roomCode])
-        if(gameFromRoomQuery.rows.length === 0) { return res.status(404).send("Cannot get gameId from room"); }
+            SELECT game_id FROM games WHERE UPPER(room_code) = $1
+            `, [normalizedCode]);
+        if (gameFromRoomQuery.rows.length === 0) { return res.status(404).send("Cannot get gameId from room"); }
 
         const gameId = gameFromRoomQuery.rows[0].game_id;
-        // Insert player into players table
+        const gameMemory = getGame(gameId);
+        const phase = gameMemory?.phase || PHASES.LOBBY;
+
+        // Check if this player already exists in the game (supports easy rejoin)
+        const existingPlayerQuery = await pool.query(
+            `SELECT player_id, player_name, is_host FROM players WHERE game_id = $1 AND LOWER(player_name) = LOWER($2)`,
+            [gameId, trimmedName]
+        );
+
+        if (existingPlayerQuery.rows.length > 0) {
+            const existingPlayer = existingPlayerQuery.rows[0];
+            const playerList = await pool.query(
+                `SELECT player_name FROM players WHERE game_id = $1`,
+                [gameId]
+            );
+            const playerNames = playerList.rows.map(player => player.player_name);
+            return res.status(200).json({
+                gameId,
+                playerId: existingPlayer.player_id,
+                playerName: existingPlayer.player_name,
+                isHost: existingPlayer.is_host,
+                players: playerNames,
+                phase,
+                rejoined: true,
+            });
+        }
+
+        if (phase === PHASES.PLAYING || phase === PHASES.FINISHED) {
+            return res.status(403).send("Game already started");
+        }
+
+        // Insert new player into players table
         const result = await pool.query(`INSERT INTO players (player_name, game_id)
                                          VALUES ($1, $2)
-                                         RETURNING *`, [playerName, gameId]);
+                                         RETURNING *`, [trimmedName, gameId]);
         // Retrieve player list with the given game id
         const playerList = await pool.query(`SELECT player_name FROM players
                                              WHERE game_id = $1`, [gameId]);
-        console.log(playerName, " joined: ", result.rows[0])
+        console.log(trimmedName, " joined: ", result.rows[0])
         const playerNames = playerList.rows.map(player => player.player_name);
-        res.status(201).json({ gameId: gameId, playerId: result.rows[0].player_id, players: playerNames });
+        res.status(201).json({
+            gameId,
+            playerId: result.rows[0].player_id,
+            playerName: result.rows[0].player_name,
+            isHost: result.rows[0].is_host,
+            players: playerNames,
+            phase,
+            rejoined: false,
+        });
     } catch (err) {
-        console.error("Error joining room by code.")
+        console.error("Error joining room by code.", err);
         res.status(500).send("Internal server error");
     }
 

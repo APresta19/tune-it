@@ -2,6 +2,7 @@ import { use, useEffect, useRef, useState } from "react";
 import "../css/Playback.css";
 import ProgressBar from "./ProgressBar";
 import PlayerGuess from "./PlayerGuess";
+import SongTracker from "./SongTracker";
 import { io } from "socket.io-client";
 import { getSocket } from "../../backend/services/socket.js";
 import { useParams, useNavigate } from "react-router-dom";
@@ -35,6 +36,10 @@ function Playback()
     const [revealed, setRevealed] = useState(false);
     const [scores, setScores] = useState({});
     const [displayTimer, setDisplayTimer] = useState(0);
+    const [playedSongs, setPlayedSongs] = useState([]);
+    const [totalSongs, setTotalSongs] = useState(0);
+    const [roomCode, setRoomCode] = useState("");
+    const playedSongsRef = useRef([]);
 
     const [correctPlayer, setCorrectPlayer] = useState(null);
 
@@ -115,31 +120,53 @@ function Playback()
             setSongs(state.songs);
             console.log("State songs:", state.songs);
             setCurrentSongIndex(state.currentSongIndex);
+            setTotalSongs(state.totalSongs || state.songs?.length || 0);
+            if (state.game?.room_code) {
+                setRoomCode(state.game.room_code);
+            }
+            if (state.scores) {
+                setScores(state.scores);
+            }
+            if (Array.isArray(state.playedSongs)) {
+                setPlayedSongs(state.playedSongs);
+            }
 
             if (state.phase === "playing" && state.currentSong) {
                 handlePlaySong(state.currentSong, state.currentSongIndex);
             }
         });
 
-        socket.current.on("playSong", ({ gameId: eventGameId, song, songIndex }) => {
+        socket.current.on("playSong", ({ gameId: eventGameId, song, songIndex, myGuess }) => {
             if (!isCurrentGame(eventGameId)) return;
             handlePlaySong(song, songIndex);
+            if (myGuess !== undefined && myGuess !== null) {
+                setGuessId(myGuess);
+            }
         });
-        socket.current.on("roundResult", ({ gameId: eventGameId, correct_player, scores }) => {
+        socket.current.on("roundResult", ({ gameId: eventGameId, correct_player, scores, playedSongs: updatedPlayedSongs }) => {
             if (!isCurrentGame(eventGameId)) return;
             setCorrectPlayer(correct_player);
             setScores(scores);
+            if (Array.isArray(updatedPlayedSongs)) {
+                setPlayedSongs(updatedPlayedSongs);
+            }
             // End the song
             endSong();
         });
-        socket.current.on("roundFinished", ({ gameId: eventGameId, scores }) => {
+        socket.current.on("roundFinished", ({ gameId: eventGameId, scores, playedSongs: finalPlayedSongs }) => {
             if (!isCurrentGame(eventGameId)) return;
             setScores(scores);
             // Maybe show some end of round screen here
             console.log("Round finished with scores:", scores);
             player.current?.pause();
             console.log("Navigating to leaderboard with scores:", scores, "and players:", roomPlayerList);
-            navigate(`/leaderboard/${gameId}`, { state: { scores, players: roomPlayerListRef.current } });
+            navigate(`/leaderboard/${gameId}`, {
+                state: {
+                    scores,
+                    players: roomPlayerListRef.current,
+                    playedSongs: Array.isArray(finalPlayedSongs) ? finalPlayedSongs : playedSongsRef.current,
+                },
+            });
         });
 
         if (socket.current.connected) {
@@ -350,11 +377,15 @@ function Playback()
 
     function handleGuess(playerName)
     {
+        if (guessId !== null) return;
+
+        const gid = roomPlayerList.find(p => p.player_name === playerName)?.player_id;
+        if (!gid) return;
+        if (roomPlayerList.length > 1 && gid === playerId) return;
+
         setGuessedRoomPlayerList(prev =>
             prev.includes(playerName) ? prev : [...prev, playerName]
         );
-
-        const gid = roomPlayerList.find(p => p.player_name === playerName)?.player_id;
         setGuessId(gid);
 
         console.log("Handling guess...");
@@ -537,6 +568,10 @@ function Playback()
     }, [roomPlayerList]);
 
     useEffect(() => {
+        playedSongsRef.current = playedSongs;
+    }, [playedSongs]);
+
+    useEffect(() => {
         console.log("Player song updated:", playerSong);
     }, [playerSong]);
 
@@ -547,22 +582,45 @@ function Playback()
 
                 <div className={revealed ? "playback-content hidden" : "playback-content"}>
                     <h2>Now Playing</h2>
+                    <div className="game-meta-pills">
+                        {roomCode && (
+                            <p className="song-progress-pill">
+                                Room: <strong>{roomCode}</strong>
+                            </p>
+                        )}
+                        {(totalSongs || songs.length) > 0 && (
+                            <p className="song-progress-pill">
+                                Song {Math.min(currentSongIndex + 1, totalSongs || songs.length)} of {totalSongs || songs.length}
+                            </p>
+                        )}
+                    </div>
                     {renderCurrentSong()}
                     <ProgressBar currentTime={currentTime} duration={duration} />
 
                     <div className="guess-container">
                         <h2>Guess Who</h2>
                         <div className="player-list">
-                            {roomPlayerList.map(player => (
-                                <PlayerGuess 
-                                key={player.player_id} 
-                                name={player.player_name} 
-                                disabled={guessId !== null} 
-                                isCorrect={revealed ? player.player_id === correctPlayer : null}
-                                onClick={() => handleGuess(player.player_name)}/>
-                            ))}
+                            {roomPlayerList.map(player => {
+                                const isSelf = player.player_id === playerId;
+                                const disableSelf = roomPlayerList.length > 1 && isSelf;
+                                return (
+                                    <PlayerGuess 
+                                    key={player.player_id} 
+                                    name={isSelf ? `${player.player_name} (You)` : player.player_name} 
+                                    disabled={guessId !== null || disableSelf} 
+                                    isCorrect={revealed ? player.player_id === correctPlayer : null}
+                                    onClick={() => handleGuess(player.player_name)}/>
+                                );
+                            })}
                         </div>
                     </div>
+
+                    <SongTracker
+                        playedSongs={playedSongs}
+                        players={roomPlayerList}
+                        defaultOpen={false}
+                        title="Played Songs"
+                    />
                 </div>
             </div>
         </>

@@ -145,6 +145,78 @@ input:focus
   .songs-list { scrollbar-color: var(--primary) rgba(255,255,255,0.02); }
 }
 
+.room-code-pill {
+  display: inline-block;
+  margin: 0 0 8px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.room-code-pill strong {
+  color: var(--primary);
+  letter-spacing: 0.08em;
+}
+
+.search-status {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.submission-status {
+  width: 80%;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+}
+
+.submission-status h3 {
+  margin: 0 0 10px;
+  font-size: 0.95rem;
+  color: var(--text-primary);
+}
+
+.submission-status-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.submission-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background-color: var(--background);
+  border: 1px solid var(--border);
+}
+
+.submission-status-name {
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+
+.submission-status-badge {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background-color: var(--surface-hover);
+  color: var(--text-secondary);
+}
+
+.submission-status-row.ready .submission-status-badge {
+  background-color: var(--primary);
+  color: #000;
+}
+
 @media (max-width: 768px) {
     .add-container {
         width: 95%;
@@ -153,6 +225,7 @@ input:focus
 
     .songs-list,
     .added-songs,
+    .submission-status,
     #add-search {
         width: 100%;
     }

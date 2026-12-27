@@ -23,6 +23,8 @@ const app = express();
 const client_id = process.env.SPOTIFY_CLIENT_ID;
 //const redirect_uri = `${process.env.VITE_API_URL}/callback`;
 const redirect_uri = process.env.SPOTIFY_REDIRECT_URI;
+const DISCONNECT_GRACE_MS = 60000;
+const POST_GAME_CLEANUP_MS = 30 * 60 * 1000;
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -80,11 +82,19 @@ io.on("connection", (socket) => {
       return;
     }
 
+    // Cancel pending disconnect cleanup if the player reconnected in time
+    if (gameMemory.disconnectTimeouts[playerId]) {
+      clearTimeout(gameMemory.disconnectTimeouts[playerId]);
+      delete gameMemory.disconnectTimeouts[playerId];
+      console.log(`Player ${playerId} reconnected within grace period.`);
+    }
+
+    const existingPlayer = gameMemory.players[playerId];
     gameMemory.players[playerId] = {
       socketId: socket.id,
       playerId,
-      songsAdded: {},
-      createdAt: Date.now()
+      songsAdded: existingPlayer?.songsAdded || {},
+      createdAt: existingPlayer?.createdAt || Date.now(),
     };
 
     const game = await getGameState(gameId);
@@ -93,17 +103,21 @@ io.on("connection", (socket) => {
     socket.gameId = gameId;
     socket.playerId = playerId;
 
-    gameMemory.scores[playerId] = 0;
+    // Preserve existing score on rejoin/refresh
+    if (gameMemory.scores[playerId] === undefined) {
+      gameMemory.scores[playerId] = 0;
+    }
 
     socket.join(`game:${gameId}`);
-    io.to(`game:${gameId}`).emit("gameState", game); // send to everyone (instead of socket.to)
+    io.to(`game:${gameId}`).emit("gameState", { ...game, scores: gameMemory.scores }); // send to everyone (instead of socket.to)
 
     if (gameMemory.phase === PHASES.PLAYING) {
       console.log("Current song: ", gameMemory.currentSong);
       socket.emit("playSong", { 
         gameId,
         song: gameMemory.currentSong, 
-        songIndex: gameMemory.currentSongIndex 
+        songIndex: gameMemory.currentSongIndex,
+        myGuess: gameMemory.guesses[playerId] ?? null,
       });
     }
   });
@@ -139,7 +153,16 @@ io.on("connection", (socket) => {
       return;
     }
 
-    const gameMemory = getOrCreateGame(gameId);
+    const gameMemory = getGame(gameId);
+    if (!gameMemory) {
+      socket.emit("error", "Game session expired. Please create a new game.");
+      return;
+    }
+
+    // Ignore duplicate concurrent playAgain clicks once the lobby reset starts/finishes
+    if (gameMemory.phase !== PHASES.FINISHED) {
+      return;
+    }
 
     if (gameMemory.cleanupTimeout) {
       clearTimeout(gameMemory.cleanupTimeout);
@@ -168,7 +191,10 @@ io.on("connection", (socket) => {
     gameMemory.currentRound = 0;
     gameMemory.correctPlayer = null;
     gameMemory.who_guessed = [];
+    gameMemory.guesses = {};
+    gameMemory.roundRevealed = false;
     gameMemory.queue = [];
+    gameMemory.playedSongs = [];
     gameMemory.scores = {};
 
     for (const pid of Object.keys(gameMemory.players)) {
@@ -233,6 +259,10 @@ io.on("connection", (socket) => {
     // just make sure
     gameMemory.currentSongIndex = 0;
     gameMemory.currentRound = 0;
+    gameMemory.who_guessed = [];
+    gameMemory.guesses = {};
+    gameMemory.roundRevealed = false;
+    gameMemory.playedSongs = [];
 
     const curSong = gameMemory.queue[gameMemory.currentSongIndex];
     gameMemory.currentSong = curSong;
@@ -250,37 +280,77 @@ io.on("connection", (socket) => {
   socket.on("submitGuess", async ({ gameId, playerId, guessedPlayerId }) => {
     const gameMemory = getOrCreateGame(gameId);
 
+    if (gameMemory.phase !== PHASES.PLAYING || gameMemory.roundRevealed) {
+      return;
+    }
+
     if (!gameMemory.players[playerId]) {
       socket.emit("error", "Player doesn't exist.");
       return;
     }
+
+    // Prevent duplicate guesses from the same player
+    if (Object.prototype.hasOwnProperty.call(gameMemory.guesses, playerId)) {
+      console.log("Duplicate guess ignored for player:", playerId);
+      return;
+    }
+
+    const totalPlayers = Object.keys(gameMemory.players).length;
+    // Prevent self-guessing when there is more than 1 player (keeps solo testing working)
+    if (totalPlayers > 1 && guessedPlayerId === playerId) {
+      socket.emit("error", "You cannot guess yourself.");
+      return;
+    }
     
-    // Store guess
-    gameMemory.who_guessed.push(playerId);
+    // Store guess in map (and keep who_guessed synced)
+    gameMemory.guesses[playerId] = guessedPlayerId;
+    gameMemory.who_guessed = Object.keys(gameMemory.guesses);
 
-    console.log("submitGuess received. who_guessed:", gameMemory.who_guessed.length, "players:", Object.keys(gameMemory.players).length);
+    console.log("submitGuess received. who_guessed:", gameMemory.who_guessed.length, "players:", totalPlayers);
 
-    // Check if all players guessed
-      // calc scores
-      // reveal correct player through emission
-      // emit roundResult --> { who_guessed, correct_player, scores }
-      // wait 3 seconds
-      // nextSong()
     // Calculate scores
+    if (gameMemory.scores[playerId] === undefined) {
+      gameMemory.scores[playerId] = 0;
+    }
     const isRight = guessedPlayerId === gameMemory.correctPlayer;
     gameMemory.scores[playerId] = isRight ? gameMemory.scores[playerId] + 1 : gameMemory.scores[playerId];
     console.log("Score: ", gameMemory.scores[playerId]);
-    if (gameMemory.who_guessed.length >= Object.keys(gameMemory.players).length)
+
+    if (gameMemory.who_guessed.length >= totalPlayers && !gameMemory.roundRevealed)
     {
+      gameMemory.roundRevealed = true;
       console.log("roundResult triggered");
+      const game = await getGameState(gameId);
+      const curSong = gameMemory.currentSong;
+
+      if (curSong && !gameMemory.playedSongs.some((s) => s.song_index === gameMemory.currentSongIndex)) {
+        const addedByPlayer = game.players.find((p) => p.player_id === gameMemory.correctPlayer);
+        gameMemory.playedSongs.push({
+          song_id: curSong.song_id,
+          track_uri: curSong.track_uri,
+          track_name: curSong.track_name,
+          track_artist: curSong.track_artist,
+          image_url: curSong.image_url,
+          duration_ms: curSong.duration_ms,
+          added_by_id: gameMemory.correctPlayer,
+          added_by_name: addedByPlayer?.player_name || "Unknown",
+          song_index: gameMemory.currentSongIndex,
+          round_number: gameMemory.currentSongIndex + 1,
+        });
+      }
+
       io.to(`game:${gameId}`).emit("roundResult", { 
         gameId,
         correct_player: gameMemory.correctPlayer,
-        scores: gameMemory.scores
+        scores: gameMemory.scores,
+        playedSongs: gameMemory.playedSongs,
       })
 
-      const game = await getGameState(gameId);
-      io.to(`game:${gameId}`).emit("gameState", game);
+      io.to(`game:${gameId}`).emit("gameState", {
+        ...game,
+        playedSongs: gameMemory.playedSongs,
+        scores: gameMemory.scores,
+      });
       setTimeout(async () => await nextSong(gameId), 3000);
     }
   });
@@ -309,7 +379,7 @@ io.on("connection", (socket) => {
     io.to(`game:${gameId}`).emit("gameState", game);
   });
 
-  socket.on("disconnect", async () => {
+  socket.on("disconnect", () => {
     console.log("Socket disconnected.");
 
     const { gameId, playerId } = socket;
@@ -320,23 +390,53 @@ io.on("connection", (socket) => {
       return;
     }
 
-    const playlistQuery = await pool.query(`SELECT playlist_id FROM games WHERE game_id = $1`, [gameId]);
-    const playlistId = playlistQuery.rows[0]?.playlist_id;
-    const token = hostTokens[gameId]?.access_token;
-
-    // Delete or save spotify playlist
-    const gameMemory = getOrCreateGame(gameId);
-    console.log("Save? ", gameMemory.savePlaylist);
-     if (token && playlistId && !gameMemory.savePlaylist) {
-        // delete the Spotify playlist
-        const token = hostTokens[gameId]?.access_token;
-        await fetch(`https://api.spotify.com/v1/playlists/${playlistId}/followers`, {
-            method: "DELETE",
-            headers: { Authorization: `Bearer ${token}` }
-        });
+    const gameMemory = getGame(gameId);
+    if (!gameMemory || !gameMemory.players[playerId]) {
+      return;
     }
 
-    handlePlayerLeave(io, hostTokens, playerId, gameId);
+    // If this player already reconnected on a newer socket, ignore the old socket disconnect
+    if (gameMemory.players[playerId].socketId !== socket.id) {
+      return;
+    }
+
+    if (gameMemory.disconnectTimeouts[playerId]) {
+      clearTimeout(gameMemory.disconnectTimeouts[playerId]);
+    }
+
+    const disconnectedSocketId = socket.id;
+    console.log(`Starting ${DISCONNECT_GRACE_MS / 1000}s reconnect grace period for player ${playerId}`);
+
+    gameMemory.disconnectTimeouts[playerId] = setTimeout(async () => {
+      const currentGame = getGame(gameId);
+      if (!currentGame) return;
+
+      const playerEntry = currentGame.players[playerId];
+      // Player already reconnected on a new socket
+      if (!playerEntry || playerEntry.socketId !== disconnectedSocketId) return;
+
+      delete currentGame.disconnectTimeouts[playerId];
+
+      // Only delete the Spotify playlist if the last player truly leaves and savePlaylist is false
+      const isLastPlayer = Object.keys(currentGame.players).length <= 1;
+      if (isLastPlayer && !currentGame.savePlaylist) {
+        try {
+          const playlistQuery = await pool.query(`SELECT playlist_id FROM games WHERE game_id = $1`, [gameId]);
+          const playlistId = playlistQuery.rows[0]?.playlist_id;
+          const token = hostTokens[gameId]?.access_token;
+          if (token && playlistId) {
+            await fetch(`https://api.spotify.com/v1/playlists/${playlistId}/followers`, {
+              method: "DELETE",
+              headers: { Authorization: `Bearer ${token}` }
+            });
+          }
+        } catch (err) {
+          console.error("Failed to delete Spotify playlist after disconnect:", err);
+        }
+      }
+
+      await handlePlayerLeave(io, hostTokens, playerId, gameId);
+    }, DISCONNECT_GRACE_MS);
   });
 });
 
@@ -345,6 +445,8 @@ async function nextSong(gameId)
   const gameMemory = getOrCreateGame(gameId);
   console.log("Switching to next song.");
   gameMemory.who_guessed = [];
+  gameMemory.guesses = {};
+  gameMemory.roundRevealed = false;
 
   // Update current song index
   gameMemory.currentSongIndex++;
@@ -356,16 +458,29 @@ async function nextSong(gameId)
   {
     console.log("No next song.");
     gameMemory.phase = PHASES.FINISHED;
-    io.to(`game:${gameId}`).emit("roundFinished", { gameId, scores: gameMemory.scores });
+    io.to(`game:${gameId}`).emit("roundFinished", {
+      gameId,
+      scores: gameMemory.scores,
+      playedSongs: gameMemory.playedSongs,
+    });
 
     const game = await getGameState(gameId);
     io.to(`game:${gameId}`).emit("gameState", game);
 
+    if (gameMemory.cleanupTimeout) {
+      clearTimeout(gameMemory.cleanupTimeout);
+    }
+
     gameMemory.cleanupTimeout = setTimeout(() => {
-        delete hostTokens[gameId];
-        deleteGame(gameId);
-        pool.query(`DELETE FROM games WHERE game_id = $1`, [gameId]);
-    }, 30000);
+      const currentGame = getGame(gameId);
+      if (!currentGame || currentGame.phase !== PHASES.FINISHED) return;
+
+      delete hostTokens[gameId];
+      deleteGame(gameId);
+      pool.query(`DELETE FROM games WHERE game_id = $1`, [gameId]).catch((err) => {
+        console.error("Post-game cleanup DB delete failed:", err);
+      });
+    }, POST_GAME_CLEANUP_MS);
     return;
   }
   else

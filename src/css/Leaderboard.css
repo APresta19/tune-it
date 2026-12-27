@@ -67,6 +67,14 @@
     color: var(--primary);
 }
 
+.leaderboard-error {
+    margin: 16px 0 0;
+    color: var(--error);
+    font-size: 0.9rem;
+    font-weight: 600;
+    text-align: center;
+}
+
 .leaderboard-actions {
     display: flex;
     gap: 12px;

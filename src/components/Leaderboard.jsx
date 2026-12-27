@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { getSocket } from "../../backend/services/socket.js";
+import SongTracker from "./SongTracker";
 import "../css/Leaderboard.css";
 
 function Leaderboard() 
@@ -8,8 +9,14 @@ function Leaderboard()
     const socket = getSocket();
     const navigate = useNavigate();
     const { state } = useLocation();
-    const { scores = {}, players = [] } = state || {};
     const { gameId } = useParams();
+
+    const [scores, setScores] = useState(state?.scores || {});
+    const [players, setPlayers] = useState(state?.players || []);
+    const [playedSongs, setPlayedSongs] = useState(state?.playedSongs || []);
+    const [restarting, setRestarting] = useState(false);
+    const [error, setError] = useState(null);
+
     const rankedPlayers = [...players].sort((a, b) => {
         const scoreDiff = (scores[b.player_id] || 0) - (scores[a.player_id] || 0);
         if (scoreDiff !== 0) return scoreDiff;
@@ -17,27 +24,70 @@ function Leaderboard()
     });
 
     useEffect(() => {
-        console.log("State:", state);
-        // Get game state
-        socket.on("gameState", (gameState) => {
+        const playerId = localStorage.getItem("playerId");
+        const playerName = localStorage.getItem("playerName");
 
-        });
-        // Listen for roundFinished
-        socket.on("roundFinished", (data) => {
-            console.log("Round finished, updating leaderboard:", data);
-        });
-        socket.on("playAgain", () => {
+        const join = () => {
+            if (playerId) {
+                socket.emit("joinGame", { gameId, playerId, playerName });
+            }
+        };
+
+        const handleGameState = (gameState) => {
+            if (gameState?.game?.game_id && String(gameState.game.game_id) !== String(gameId)) return;
+            if (Array.isArray(gameState?.players) && gameState.players.length > 0) {
+                setPlayers(gameState.players);
+            }
+            if (gameState?.scores && Object.keys(gameState.scores).length > 0) {
+                setScores(gameState.scores);
+            }
+            if (Array.isArray(gameState?.playedSongs) && gameState.playedSongs.length > 0) {
+                setPlayedSongs(gameState.playedSongs);
+            }
+        };
+
+        const handleRoundFinished = (data) => {
+            if (data?.gameId && String(data.gameId) !== String(gameId)) return;
+            if (data?.scores) setScores(data.scores);
+            if (Array.isArray(data?.playedSongs)) setPlayedSongs(data.playedSongs);
+        };
+
+        const handlePlayAgainEvent = () => {
+            setRestarting(false);
+            setError(null);
             navigate(`/lobby/${gameId}`);
-        });
+        };
+
+        const handleError = (message) => {
+            setRestarting(false);
+            setError(typeof message === "string" ? message : "Could not restart the game.");
+        };
+
+        socket.on("gameState", handleGameState);
+        socket.on("roundFinished", handleRoundFinished);
+        socket.on("playAgain", handlePlayAgainEvent);
+        socket.on("error", handleError);
+
+        if (socket.connected) {
+            join();
+        } else {
+            socket.on("connect", join);
+        }
 
         // Cleanup on unmount
         return () => {
-            socket.off("roundFinished");
-            socket.off("playAgain");
+            socket.off("connect", join);
+            socket.off("gameState", handleGameState);
+            socket.off("roundFinished", handleRoundFinished);
+            socket.off("playAgain", handlePlayAgainEvent);
+            socket.off("error", handleError);
         };
-    }, []);
+    }, [gameId, navigate, socket]);
 
     function handlePlayAgain() {
+        if (restarting) return;
+        setError(null);
+        setRestarting(true);
         socket.emit("playAgain", {
             gameId,
             playerId: localStorage.getItem("playerId"),
@@ -56,10 +106,21 @@ function Leaderboard()
                     </div>
                 ))}
             </div>
+            {error && <p className="leaderboard-error">{error}</p>}
             <div className="leaderboard-actions">
-                {/* <button className="primary" onClick={handlePlayAgain}>Play Again</button> */}
+                <button className="primary" onClick={handlePlayAgain} disabled={restarting}>
+                    {restarting ? "Starting..." : "Play Again"}
+                </button>
                 <button className="secondary" onClick={() => window.location.href = "/"}>Return to Home</button>
             </div>
+            {playedSongs.length > 0 && (
+                <SongTracker
+                    playedSongs={playedSongs}
+                    players={players}
+                    defaultOpen={true}
+                    title="Songs Played"
+                />
+            )}
         </div>
      );
 }

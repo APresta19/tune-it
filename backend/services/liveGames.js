@@ -19,12 +19,16 @@ export function getOrCreateGame(gameId) {
       players: {},
       correctPlayer: null,
       who_guessed: [],
+      guesses: {},
+      roundRevealed: false,
       scores: {},
       createdAt: Date.now(),
       queue: [], // song queue (should've been more specific)
+      playedSongs: [],
       savePlaylist: true,
       promptMode: false,
       cleanupTimeout: null,
+      disconnectTimeouts: {},
     };
   }
   return liveGames[gameId];
