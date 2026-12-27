@@ -3,6 +3,7 @@ import "../css/Playback.css";
 import ProgressBar from "./ProgressBar";
 import PlayerGuess from "./PlayerGuess";
 import SongTracker from "./SongTracker";
+import HomeButton from "./HomeButton";
 import { io } from "socket.io-client";
 import { getSocket } from "../../backend/services/socket.js";
 import { useParams, useNavigate } from "react-router-dom";
@@ -101,13 +102,44 @@ function Playback()
             return String(eventGameId) === String(gameId);
         }
 
-        function handlePlaySong(song, songIndex) {
+        function resetForSong(songIndex, myGuess) {
+            if (typeof songIndex !== "number") return;
+            const prevIndex = activeSongIndexRef.current;
+            activeSongIndexRef.current = songIndex;
+            setCurrentSongIndex(songIndex);
+
+            if (prevIndex !== null && songIndex !== prevIndex) {
+                songEnded.current = false;
+                setRevealed(false);
+                setDisplayTimer(0);
+                setCorrectPlayer(null);
+                setGuessedRoomPlayerList([]);
+                setGuessId(myGuess ?? null);
+            } else if (myGuess !== undefined && myGuess !== null) {
+                setGuessId(myGuess);
+            }
+        }
+
+        function handlePlaySong(song, songIndex, myGuess) {
+            if (!song) return;
+            resetForSong(songIndex, myGuess);
             queueOrPlaySong(song, songIndex);
         }
 
         const join = () => {
+            if (!playerId) return;
             console.log("Emitting joinGame...");
             socket.current.emit("joinGame", { gameId, playerId, playerName });
+        };
+
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === "visible") {
+                if (!socket.current.connected) {
+                    socket.current.connect();
+                } else {
+                    join();
+                }
+            }
         };
 
         
@@ -119,7 +151,7 @@ function Playback()
             setRoomPlayerList(state.players);
             setSongs(state.songs);
             console.log("State songs:", state.songs);
-            setCurrentSongIndex(state.currentSongIndex);
+            resetForSong(state.currentSongIndex);
             setTotalSongs(state.totalSongs || state.songs?.length || 0);
             if (state.game?.room_code) {
                 setRoomCode(state.game.room_code);
@@ -132,16 +164,13 @@ function Playback()
             }
 
             if (state.phase === "playing" && state.currentSong) {
-                handlePlaySong(state.currentSong, state.currentSongIndex);
+                queueOrPlaySong(state.currentSong, state.currentSongIndex);
             }
         });
 
         socket.current.on("playSong", ({ gameId: eventGameId, song, songIndex, myGuess }) => {
             if (!isCurrentGame(eventGameId)) return;
-            handlePlaySong(song, songIndex);
-            if (myGuess !== undefined && myGuess !== null) {
-                setGuessId(myGuess);
-            }
+            handlePlaySong(song, songIndex, myGuess);
         });
         socket.current.on("roundResult", ({ gameId: eventGameId, correct_player, scores, playedSongs: updatedPlayedSongs }) => {
             if (!isCurrentGame(eventGameId)) return;
@@ -169,16 +198,16 @@ function Playback()
             });
         });
 
+        // Always listen for reconnects (e.g. after mobile screen lock)
+        socket.current.on("connect", join);
+        document.addEventListener("visibilitychange", handleVisibilityChange);
         if (socket.current.connected) {
-            // Already connected
             join();
-        } else {
-            // First-time connect
-            socket.current.on("connect", join);
         }
 
         return () => { 
-            socket.current.off("connect");
+            document.removeEventListener("visibilitychange", handleVisibilityChange);
+            socket.current.off("connect", join);
             socket.current.off("gameState"); 
             socket.current.off("playSong");
             socket.current.off("roundResult");
@@ -194,41 +223,46 @@ function Playback()
     }
 
     const songEnded = useRef(false);
+    const activeSongIndexRef = useRef(null);
     function endSong()
     {
-        console.log("Before song ends. ");
         if (songEnded.current) return;
         songEnded.current = true;
-         console.log("Song ended after.");
-        // Update revealed state
         setRevealed(true);
         setDisplayTimer(4);
-        setTimeout(() => {
-            songEnded.current = false;
-            console.log("Trying to start next song...");
-            startNextSong();
-        }, 4000);
     }
 
     // Countdown timer for next song display
     useEffect(() => {
         if (displayTimer === 0) return;
         const timerId = setInterval(() => {
-            setDisplayTimer(prev => prev - 1);
+            setDisplayTimer(prev => Math.max(0, prev - 1));
         }, 1000);
         return () => clearInterval(timerId);
     }, [displayTimer]);
 
-    function startNextSong()
-    {
-        console.log("startNextSong called");
-        console.log("guessId before reset:", guessId);
+    function handleGoHome() {
+        const confirmed = window.confirm("Leave this game and return home?");
+        if (!confirmed) return;
 
-        setGuessedRoomPlayerList([]);
-        setRevealed(false);
-        setCurrentSongIndex(i => i + 1);
-        setCorrectPlayer(null);
-        setGuessId(null);
+        player.current?.pause();
+        const s = socket.current || getSocket();
+        let navigated = false;
+        const go = () => {
+            if (navigated) return;
+            navigated = true;
+            localStorage.removeItem("gameId");
+            localStorage.removeItem("playerId");
+            localStorage.removeItem("isHost");
+            navigate("/");
+        };
+
+        if (playerId && s.connected) {
+            s.emit("leaveGame", { gameId, playerId }, go);
+            setTimeout(go, 250);
+        } else {
+            go();
+        }
     }
 
     // Initializes the Spotify Playback SDK
@@ -578,6 +612,9 @@ function Playback()
     return (
         <>
             <div className="playback-container">
+                <div className="page-top-bar">
+                    <HomeButton onClick={handleGoHome} />
+                </div>
                 {renderRoundResult()}
 
                 <div className={revealed ? "playback-content hidden" : "playback-content"}>

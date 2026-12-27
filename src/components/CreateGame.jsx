@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import HomeButton from "./HomeButton";
 import "../css/CreateGame.css";
 
 function CreateGame() {
@@ -140,6 +141,7 @@ function CreateGame() {
 
   return (
     <div className="create-game-container">
+      <HomeButton className="home-button-floating" />
       <div className="create-game-card">
         <h1>Tune-It</h1>
         <p>Create a new game</p>

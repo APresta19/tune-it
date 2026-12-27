@@ -63,19 +63,30 @@ function Leaderboard()
             setError(typeof message === "string" ? message : "Could not restart the game.");
         };
 
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === "visible") {
+                if (!socket.connected) {
+                    socket.connect();
+                } else {
+                    join();
+                }
+            }
+        };
+
         socket.on("gameState", handleGameState);
         socket.on("roundFinished", handleRoundFinished);
         socket.on("playAgain", handlePlayAgainEvent);
         socket.on("error", handleError);
+        socket.on("connect", join);
+        document.addEventListener("visibilitychange", handleVisibilityChange);
 
         if (socket.connected) {
             join();
-        } else {
-            socket.on("connect", join);
         }
 
         // Cleanup on unmount
         return () => {
+            document.removeEventListener("visibilitychange", handleVisibilityChange);
             socket.off("connect", join);
             socket.off("gameState", handleGameState);
             socket.off("roundFinished", handleRoundFinished);
@@ -92,6 +103,26 @@ function Leaderboard()
             gameId,
             playerId: localStorage.getItem("playerId"),
         });
+    }
+
+    function handleReturnHome() {
+        const playerId = localStorage.getItem("playerId");
+        let navigated = false;
+        const go = () => {
+            if (navigated) return;
+            navigated = true;
+            localStorage.removeItem("gameId");
+            localStorage.removeItem("playerId");
+            localStorage.removeItem("isHost");
+            navigate("/");
+        };
+
+        if (playerId && socket.connected) {
+            socket.emit("leaveGame", { gameId, playerId }, go);
+            setTimeout(go, 250);
+        } else {
+            go();
+        }
     }
 
     return(
@@ -111,7 +142,7 @@ function Leaderboard()
                 <button className="primary" onClick={handlePlayAgain} disabled={restarting}>
                     {restarting ? "Starting..." : "Play Again"}
                 </button>
-                <button className="secondary" onClick={() => window.location.href = "/"}>Return to Home</button>
+                <button className="secondary" onClick={handleReturnHome}>Return to Home</button>
             </div>
             {playedSongs.length > 0 && (
                 <SongTracker

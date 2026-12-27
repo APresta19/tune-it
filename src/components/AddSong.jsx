@@ -4,6 +4,7 @@ import { useParams } from "react-router-dom";
 import { getSocket } from "../../backend/services/socket.js";
 import { useNavigate } from "react-router-dom";
 import Song from "./Song";
+import HomeButton from "./HomeButton";
 import { prompts, getRandomPrompts } from "../data/promptConfig.js";
 
 function AddSong() {
@@ -77,14 +78,25 @@ function AddSong() {
       applyGameState(state);
     };
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        if (!socket.connected) {
+          socket.connect();
+        } else {
+          join();
+        }
+      }
+    };
+
     socket.on("gameState", handleState);
+    socket.on("connect", join);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     if (socket.connected) {
       join();
-    } else {
-      socket.on("connect", join);
     }
 
     return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       socket.off("connect", join);
       socket.off("gameState", handleState);
       if (searchTimeoutRef.current) {
@@ -235,8 +247,33 @@ function AddSong() {
     });
   }
 
+  function handleGoHome() {
+    const confirmed = window.confirm("Leave this game and return home?");
+    if (!confirmed) return;
+
+    let navigated = false;
+    const go = () => {
+      if (navigated) return;
+      navigated = true;
+      localStorage.removeItem("gameId");
+      localStorage.removeItem("playerId");
+      localStorage.removeItem("isHost");
+      navigate("/");
+    };
+
+    if (playerId && socket.connected) {
+      socket.emit("leaveGame", { gameId, playerId }, go);
+      setTimeout(go, 250);
+    } else {
+      go();
+    }
+  }
+
   return (
     <div className="add-container">
+      <div className="page-top-bar">
+        <HomeButton onClick={handleGoHome} />
+      </div>
       {roomCode && (
         <p className="room-code-pill">Room Code: <strong>{roomCode}</strong></p>
       )}

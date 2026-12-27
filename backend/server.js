@@ -113,12 +113,21 @@ io.on("connection", (socket) => {
 
     if (gameMemory.phase === PHASES.PLAYING) {
       console.log("Current song: ", gameMemory.currentSong);
-      socket.emit("playSong", { 
-        gameId,
-        song: gameMemory.currentSong, 
-        songIndex: gameMemory.currentSongIndex,
-        myGuess: gameMemory.guesses[playerId] ?? null,
-      });
+      if (gameMemory.roundRevealed) {
+        socket.emit("roundResult", {
+          gameId,
+          correct_player: gameMemory.correctPlayer,
+          scores: gameMemory.scores,
+          playedSongs: gameMemory.playedSongs,
+        });
+      } else {
+        socket.emit("playSong", { 
+          gameId,
+          song: gameMemory.currentSong, 
+          songIndex: gameMemory.currentSongIndex,
+          myGuess: gameMemory.guesses[playerId] ?? null,
+        });
+      }
     }
   });
 
@@ -351,32 +360,23 @@ io.on("connection", (socket) => {
         playedSongs: gameMemory.playedSongs,
         scores: gameMemory.scores,
       });
-      setTimeout(async () => await nextSong(gameId), 3000);
+      setTimeout(async () => await nextSong(gameId), 4000);
     }
   });
 
-  socket.on("leaveGame", async ({ gameId, playerId }) => {
-    const gameMemory = getOrCreateGame(gameId);
-    console.log("Socket connected?", socket.connected);
-    console.log("Socket ID:", socket.id);
-    console.log("Rooms before leaving:", socket.rooms);
-    
+  socket.on("leaveGame", async ({ gameId, playerId }, ack) => {
+    const gameMemory = getGame(gameId);
     console.log(playerId, " is leaving the game.");
-    if (!gameMemory || !gameMemory.players[playerId])
-    {
-      socket.emit("error", "Player is not in game.");
+
+    if (!gameMemory || !gameMemory.players[playerId]) {
+      if (typeof ack === "function") ack();
       return;
     }
 
-    // Player leave
-    handlePlayerLeave(io, hostTokens, playerId, gameId);
+    await handlePlayerLeave(io, hostTokens, playerId, gameId);
     socket.leave(`game:${gameId}`);
 
-    console.log("Rooms after leaving:", socket.rooms);
-    console.log("Live game players after delete:", gameMemory.players);
-
-    const game = await getGameState(gameId);
-    io.to(`game:${gameId}`).emit("gameState", game);
+    if (typeof ack === "function") ack();
   });
 
   socket.on("disconnect", () => {

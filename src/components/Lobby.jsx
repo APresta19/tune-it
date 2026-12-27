@@ -2,6 +2,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import "../css/Lobby.css";
 import { getSocket } from "../../backend/services/socket.js";
 import { use, useEffect, useState } from "react";
+import HomeButton from "./HomeButton";
 
 function Lobby() {
   const navigate = useNavigate();
@@ -13,11 +14,6 @@ function Lobby() {
   const [gameName, setGameName] = useState("");
   const [gameDescription, setGameDescription] = useState("");
   const [gameState, setGameState] = useState(null);
-
-  // Handle socket events here
-  socket.on("connect", () => {
-    console.log("Connected to server with ID:", socket.id);
-  });
 
   useEffect(() => {
     socket.on("gameState", handleGameState);
@@ -70,20 +66,59 @@ function Lobby() {
   }, [gameId]);
 
   useEffect(() => {
-    // Join game via socket
+    // Join game via socket (and re-join on reconnect after mobile screen lock)
     const playerName = localStorage.getItem("playerName");
     const playerId = localStorage.getItem("playerId");
-    socket.emit("joinGame", { gameId: gameId, playerId: playerId, playerName: playerName });
+    const join = () => {
+      if (playerId) {
+        socket.emit("joinGame", { gameId, playerId, playerName });
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        if (!socket.connected) {
+          socket.connect();
+        } else {
+          join();
+        }
+      }
+    };
+
+    socket.on("connect", join);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    if (socket.connected) {
+      join();
+    }
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      socket.off("connect", join);
+    };
   }, [gameId]);
 
   function handleLeaveLobby() {
-    // Clear local storage
-    socket.emit("leaveGame", { gameId: gameId, playerId: localStorage.getItem("playerId") });
-    navigate("/");
+    const playerId = localStorage.getItem("playerId");
+    let navigated = false;
+    const go = () => {
+      if (navigated) return;
+      navigated = true;
+      localStorage.removeItem("gameId");
+      localStorage.removeItem("playerId");
+      localStorage.removeItem("isHost");
+      navigate("/");
+    };
+
+    if (playerId && socket.connected) {
+      socket.emit("leaveGame", { gameId, playerId }, go);
+      setTimeout(go, 250);
+    } else {
+      go();
+    }
   }
 
   return (
     <div className="lobby-container">
+      <HomeButton onClick={handleLeaveLobby} className="home-button-floating" />
       <h1 className="lobby-title">Tune-It Lobby</h1>
 
       <h2>{gameName}</h2>

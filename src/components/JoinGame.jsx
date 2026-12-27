@@ -1,6 +1,7 @@
 import "../css/JoinGame.css";
 import { useNavigate } from "react-router-dom";
 import { useState } from "react";
+import HomeButton from "./HomeButton";
 
 function JoinGame()
 {
@@ -70,6 +71,7 @@ function JoinGame()
 
     return(
         <div className="join-container">
+            <HomeButton className="home-button-floating" />
             <div className="join-form">
                 <h1>Join Game</h1>
                 <input type="text" placeholder="Enter your name" onChange={handlePlayerNameChange}/>
