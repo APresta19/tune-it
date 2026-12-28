@@ -63,8 +63,8 @@ function CreateGame() {
     console.log("token:", token);
 
     const amount = Number(songAmount);
-    if (!amount || amount < 1 || amount > 10) {
-      setError("Number of songs must be between 1 and 10");
+    if (!amount || amount < 1 || amount > 99) {
+      setError("Number of songs must be between 1 and 99");
       return;
     }
 
