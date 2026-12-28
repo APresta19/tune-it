@@ -44,8 +44,9 @@ router.post("/create", async (req, res) => {
     if(!gameDescription) {
         return res.status(400).send("No description provided.")
     }
-    if (isNaN(songAmountToAdd) || songAmountToAdd < 1 || songAmountToAdd > 10) {
-        return res.status(400).send("Invalid number of songs (1-10 only)");
+    const requestedSongAmount = Number(songAmountToAdd);
+    if (!Number.isInteger(requestedSongAmount) || requestedSongAmount < 1 || requestedSongAmount > 99) {
+        return res.status(400).send("Invalid number of songs (1-99 only)");
     }
 
     try 
@@ -87,7 +88,7 @@ router.post("/create", async (req, res) => {
         req.hostTokens[game.game_id] = { access_token };
         const gameMemory = getOrCreateGame(game.game_id);
         gameMemory.savePlaylist = savePlaylist;
-        gameMemory.songAmountToAdd = songAmountToAdd || 3;
+        gameMemory.songAmountToAdd = requestedSongAmount;
         gameMemory.promptMode = promptMode;
 
 

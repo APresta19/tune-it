@@ -4,7 +4,7 @@ import HomeButton from "./HomeButton";
 import "../css/CreateGame.css";
 
 function CreateGame() {
-  const [songAmountToAdd, setSongAmountToAdd] = useState("");
+  const [songAmountToAdd, setSongAmountToAdd] = useState(3);
   const [hostName, setHostName] = useState("");
   const [gameName, setGameName] = useState("");
   const [gameDescription, setGameDescription] = useState("");
@@ -63,7 +63,7 @@ function CreateGame() {
     console.log("token:", token);
 
     const amount = Number(songAmount);
-    if (!amount || amount < 1 || amount > 99) {
+    if (!Number.isInteger(amount) || amount < 1 || amount > 99) {
       setError("Number of songs must be between 1 and 99");
       return;
     }
@@ -100,7 +100,7 @@ function CreateGame() {
           }
         );
 
-        if (response.ok || response.status === 401) break;
+        if (response.ok || response.status === 401 || response.status < 500) break;
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
 
@@ -112,7 +112,8 @@ function CreateGame() {
       }
 
       if (!response.ok) {
-        throw new Error("Failed to create game");
+        const message = await response.text();
+        throw new Error(message || "Failed to create game");
       }
 
       const data = await response.json();
@@ -128,15 +129,27 @@ function CreateGame() {
       navigate(`/lobby/${data.game.game_id}`);
     } catch (err) {
       console.error(err);
-      setError("Something went wrong creating the game");
+      setError(err.message || "Something went wrong creating the game");
     } finally {
       setLoading(false);
     }
   }
 
   function handleSongAmountChange(e) {
-    let value = Number(e.target.value);
-    setSongAmountToAdd(value);
+    const value = e.target.value;
+    if (value === "") {
+      setSongAmountToAdd("");
+      return;
+    }
+    const parsed = Number(value);
+    if (Number.isInteger(parsed)) setSongAmountToAdd(Math.min(99, Math.max(1, parsed)));
+  }
+
+  function adjustSongAmount(delta) {
+    setSongAmountToAdd((current) => {
+      const amount = Number(current) || 1;
+      return Math.min(99, Math.max(1, amount + delta));
+    });
   }
 
   return (
@@ -146,15 +159,25 @@ function CreateGame() {
         <h1>Tune-It</h1>
         <p>Create a new game</p>
 
-        <input
-          type="number"
-          min="1"
-          max="10"
-          pattern="\d+"
-          placeholder="Number of songs"
-          value={songAmountToAdd}
-          onChange={(e) => handleSongAmountChange(e)}
-        />
+        <div className="song-amount-field">
+          <label htmlFor="song-amount">Songs per player</label>
+          <div className="song-amount-control">
+            <button type="button" className="song-amount-step" onClick={() => adjustSongAmount(-1)} aria-label="Remove one song" disabled={Number(songAmountToAdd) <= 1}>−</button>
+            <input
+              id="song-amount"
+              type="number"
+              inputMode="numeric"
+              min="1"
+              max="99"
+              step="1"
+              value={songAmountToAdd}
+              onChange={handleSongAmountChange}
+              aria-describedby="song-amount-help"
+            />
+            <button type="button" className="song-amount-step" onClick={() => adjustSongAmount(1)} aria-label="Add one song" disabled={Number(songAmountToAdd) >= 99}>+</button>
+          </div>
+          <span id="song-amount-help" className="song-amount-help">Choose 1–99 songs</span>
+        </div>
 
         <input
           type="text"
